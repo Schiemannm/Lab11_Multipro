@@ -1,6 +1,6 @@
 CC=gcc
 CFLAGS=-c -Wall -g
-LDFLAGS=-ljpeg -lm
+LDFLAGS=-ljpeg -lm -lpthread 
 
 MANDEL_SOURCES=mandel.c jpegrw.c
 MOVIE_SOURCES=mandelmovie.c

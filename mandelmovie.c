@@ -14,12 +14,13 @@
 
 #define DEFAULT_FRAMES 50
 #define MANDEL_PATH    "./mandel" // Path of the previous mandel program
+#define MAX_THREADS    20         // mandel supports 1..20 threads
 
 static void show_help(void);
 static pid_t start_frame(int frame, int nframes, double xcenter, double ycenter,
                          double start_scale, double end_scale,
                          int max_start, int max_end, int width, int height,
-                         const char *prefix);
+int nthreads, const char *prefix);
 static int reap_child(void);
 
 int main(int argc, char *argv[])
@@ -28,6 +29,7 @@ int main(int argc, char *argv[])
 
     // Defaults: zoom into "Seahorse Valley" on the edge of the main cardioid.
     int nprocs = 1;
+    int nthreads = 1;   // threads used inside each mandel process
     int nframes = DEFAULT_FRAMES;
     double xcenter = -0.743643887037151;
     double ycenter = 0.131825904205330;
@@ -40,12 +42,15 @@ int main(int argc, char *argv[])
     const char *prefix = "mandel";
 
     // Parse command line options with getopt.
-    while ((c = getopt(argc, argv, "p:n:x:y:s:e:m:M:W:H:o:h")) != -1) {
+    while ((c = getopt(argc, argv, "p:t:n:x:y:s:e:m:M:W:H:o:h")) != -1) {
         switch (c) {
             case 'p': 
                 nprocs = atoi(optarg); 
                 break;
-            case 'n': 
+            case 't':
+                nthreads = atoi(optarg);
+                break;
+            case 'n':
                 nframes = atoi(optarg); 
                 break;
             case 'x':
@@ -93,6 +98,10 @@ int main(int argc, char *argv[])
         fprintf(stderr, "mandelmovie: number of processes must be 1..%d\n", nframes);
         return 1;
     }
+    if (nthreads < 1 || nthreads > MAX_THREADS) {
+    fprintf(stderr, "mandelmovie: number of threads must be 1..%d\n", MAX_THREADS);
+    return 1;
+    }
     if (start_scale <= 0 || end_scale <= 0) {
         fprintf(stderr, "mandelmovie: scales must be positive\n");
         return 1;
@@ -102,7 +111,8 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    printf("mandelmovie: %d frames using %d process(es)\n", nframes, nprocs);
+    printf("mandelmovie: %d frames using %d process(es), %d thread(s) each\n",
+       nframes, nprocs, nthreads);
 
     int running = 0;   // children currently alive
     int failures = 0;  // children that did not exit cleanly
@@ -116,7 +126,7 @@ int main(int argc, char *argv[])
         }
 
         if (start_frame(frame, nframes, xcenter, ycenter, start_scale, end_scale,
-                        max_start, max_end, width, height, prefix) < 0) {
+                        max_start, max_end, width, height, nthreads, prefix) < 0) {
             failures++;
         } else {
             running++;
@@ -144,7 +154,7 @@ Returns the child pid, or -1 if fork failed.
 static pid_t start_frame(int frame, int nframes, double xcenter, double ycenter,
                          double start_scale, double end_scale,
                          int max_start, int max_end, int width, int height,
-                         const char *prefix)
+                         int nthreads, const char *prefix)
 {
     double t = (nframes > 1) ? (double)frame / (nframes - 1) : 0.0;
     double scale = start_scale * pow(end_scale / start_scale, t);
@@ -158,18 +168,19 @@ static pid_t start_frame(int frame, int nframes, double xcenter, double ycenter,
 
     if (pid == 0) {
         // Child: build mandel's arguments as strings and exec it.
-        char xs[64], ys[64], ss[64], ms[32], ws[32], hs[32], outfile[256];
+        char xs[64], ys[64], ss[64], ms[32], ws[32], hs[32], ts[16], outfile[256];
         snprintf(xs, sizeof xs, "%.17g", xcenter);
         snprintf(ys, sizeof ys, "%.17g", ycenter);
         snprintf(ss, sizeof ss, "%.17g", scale);
         snprintf(ms, sizeof ms, "%d", max);
         snprintf(ws, sizeof ws, "%d", width);
         snprintf(hs, sizeof hs, "%d", height);
+        snprintf(ts, sizeof ts, "%d", nthreads);
         snprintf(outfile, sizeof outfile, "%s%d.jpg", prefix, frame);
 
         execl(MANDEL_PATH, "mandel",
               "-x", xs, "-y", ys, "-s", ss, "-m", ms,
-              "-W", ws, "-H", hs, "-o", outfile, (char *)NULL);
+              "-W", ws, "-H", hs, "-t", ts, "-o", outfile, (char *)NULL);
 
         // execl only returns on failure.
         perror("execl");
